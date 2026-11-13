@@ -1,0 +1,38 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/* Expose the tokens as Tailwind utilities, e.g. bg-fw-cream, text-fw-green-700, font-display. */
+@theme inline {
+  --color-fw-green-700: var(--fw-green-700);
+  --color-fw-green-900: var(--fw-green-900);
+  --color-fw-cream: var(--fw-cream);
+  --color-fw-surface: var(--fw-surface);
+  --color-fw-ink: var(--fw-ink);
+  --color-fw-muted: var(--fw-muted);
+  --color-fw-line: var(--fw-line);
+  --color-fw-amber: var(--fw-amber);
+  --color-fw-amber-text: var(--fw-amber-text);
+  --color-fw-amber-bg: var(--fw-amber-bg);
+  --color-fw-clay: var(--fw-clay);
+  --color-fw-clay-bg: var(--fw-clay-bg);
+  --color-fw-ok: var(--fw-ok);
+  --color-fw-ok-bg: var(--fw-ok-bg);
+
+  --font-display: var(--fw-font-display);
+  --font-sans: var(--fw-font-body);
+}
+
+@layer base {
+  body {
+    background: var(--fw-cream);
+    color: var(--fw-ink);
+    font-family: var(--fw-font-body);
+    font-size: var(--fw-text-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@utility money {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  // Development seeding pulls in @feewise/fixtures (a dev dependency); keep it out of production builds.
+  "exclude": ["src/dev"]
+}

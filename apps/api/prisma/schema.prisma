@@ -1,0 +1,796 @@
+// Feewise core domain model. Conventions: CLAUDE.md. Design notes: PLAN.md §4.
+//
+// - Every school-owned table has school_id, and its indexes start with it.
+// - Money is BIGINT kobo (*_kobo). Business dates are DATE (Africa/Lagos); instants are TIMESTAMPTZ (UTC).
+// - Balances are derived (expected − allocations) and never stored.
+// - Deleting a School cascades to every school-owned row. Links between school-owned rows use
+//   NO ACTION, so a school purge succeeds while deleting, say, an enrolment with payments does not.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum PlatformRole {
+  OPERATOR
+
+  @@map("platform_role")
+}
+
+enum SchoolRole {
+  PROPRIETOR
+  BURSAR
+
+  @@map("school_role")
+}
+
+enum TermName {
+  FIRST
+  SECOND
+  THIRD
+
+  @@map("term_name")
+}
+
+enum TermStatus {
+  OPEN
+  CLOSED
+
+  @@map("term_status")
+}
+
+enum StudentStatus {
+  ACTIVE
+  WITHDRAWN
+  /// Finished the top class at the end of a session.
+  GRADUATED
+
+  @@map("student_status")
+}
+
+enum DiscountKind {
+  PERCENT
+  FIXED
+
+  @@map("discount_kind")
+}
+
+enum DiscountReason {
+  SCHOLARSHIP
+  SIBLING
+  STAFF
+  OTHER
+
+  @@map("discount_reason")
+}
+
+enum FilePurpose {
+  STATEMENT
+  ROSTER
+  REPORT_PDF
+  DEBTOR_XLSX
+
+  @@map("file_purpose")
+}
+
+enum MappingKind {
+  STATEMENT
+  ROSTER
+
+  @@map("mapping_kind")
+}
+
+enum ImportStatus {
+  UPLOADED
+  NEEDS_MAPPING
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+
+  @@map("import_status")
+}
+
+enum TransactionChannel {
+  TRANSFER
+  CASH
+  POS
+  OTHER
+
+  @@map("transaction_channel")
+}
+
+enum MatchRunStatus {
+  RUNNING
+  DONE
+  FAILED
+
+  @@map("match_run_status")
+}
+
+enum OutcomeStatus {
+  AUTO_MATCHED
+  CONFIRMED
+  NEEDS_CONFIRMATION
+  NOT_A_FEE
+  DUPLICATE
+
+  @@map("outcome_status")
+}
+
+enum MatchMethod {
+  DIRECT
+  INSTALMENT
+  SIBLING
+
+  @@map("match_method")
+}
+
+enum AliasKind {
+  SENDER
+  NARRATION_PHRASE
+
+  @@map("alias_kind")
+}
+
+enum OperatorAccessStatus {
+  PENDING
+  ACTIVE
+  DECLINED
+  REMOVED
+
+  @@map("operator_access_status")
+}
+
+enum ReportStatus {
+  QUEUED
+  GENERATING
+  READY
+  FAILED
+
+  @@map("report_status")
+}
+
+// ─── Tenancy and people ──────────────────────────────────────────────────────
+
+model School {
+  id                  String    @id @default(uuid()) @db.Uuid
+  name                String
+  slug                String    @unique
+  // Non-fee words, duplicate window, reminder template, bank details for reminders. Validated by zod in shared.
+  settings            Json      @default("{}")
+  // "Delete everything": the proprietor asks, then an assigned operator confirms (PLAN.md §9).
+  deleteRequestedAt   DateTime? @map("delete_requested_at") @db.Timestamptz(3)
+  deleteRequestedById String?   @map("delete_requested_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships         SchoolMembership[]
+  operatorAssignments OperatorAssignment[]
+  terms               Term[]
+  classes             SchoolClass[]
+  families            Family[]
+  guardians           Guardian[]
+  students            Student[]
+  enrolments          Enrolment[]
+  classFees           ClassFee[]
+  feeItems            FeeItem[]
+  feeItemClasses      FeeItemClass[]
+  enrolmentFeeItems   EnrolmentFeeItem[]
+  discounts           Discount[]
+  bankAccounts        BankAccount[]
+  files               StoredFile[]
+  columnMappings      ColumnMapping[]
+  statementImports    StatementImport[]
+  rosterImports       RosterImport[]
+  transactions        Transaction[]
+  matchRuns           MatchRun[]
+  outcomes            TransactionOutcome[]
+  allocations         Allocation[]
+  payerAliases        PayerAlias[]
+  reports             Report[]
+  invites             Invite[]
+
+  @@map("schools")
+}
+
+model User {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique // stored lowercased
+  passwordHash String?       @map("password_hash") // argon2id; null until the invite is accepted
+  name         String
+  platformRole PlatformRole? @map("platform_role")
+  disabledAt   DateTime?     @map("disabled_at") @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships         SchoolMembership[]
+  operatorAssignments OperatorAssignment[]
+
+  @@map("users")
+}
+
+model SchoolMembership {
+  id        String     @id @default(uuid()) @db.Uuid
+  schoolId  String     @map("school_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  role      SchoolRole
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, userId])
+  @@index([userId])
+  @@map("school_memberships")
+}
+
+// Which schools an operator can see.
+/// An operator's access to one school (PLAN.md §9). The school's proprietor approves it, for a limited time.
+model OperatorAssignment {
+  id          String               @id @default(uuid()) @db.Uuid
+  schoolId    String               @map("school_id") @db.Uuid
+  userId      String               @map("user_id") @db.Uuid
+  status      OperatorAccessStatus @default(PENDING)
+  /// Access ends here; null only while pending, declined or removed.
+  expiresAt   DateTime?            @map("expires_at") @db.Timestamptz(3)
+  requestedAt DateTime             @default(now()) @map("requested_at") @db.Timestamptz(3)
+  decidedById String?              @map("decided_by_id") @db.Uuid
+  decidedAt   DateTime?            @map("decided_at") @db.Timestamptz(3)
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolId, userId])
+  @@index([userId])
+  @@map("operator_assignments")
+}
+
+/// A link that lets someone join a school as proprietor or bursar. Only a hash of the token is stored.
+model Invite {
+  id          String     @id @default(uuid()) @db.Uuid
+  schoolId    String     @map("school_id") @db.Uuid
+  email       String // stored lowercased
+  role        SchoolRole
+  tokenHash   String     @unique @map("token_hash") // SHA-256 of the token in the link
+  expiresAt   DateTime   @map("expires_at") @db.Timestamptz(3)
+  acceptedAt  DateTime?  @map("accepted_at") @db.Timestamptz(3)
+  revokedAt   DateTime?  @map("revoked_at") @db.Timestamptz(3)
+  createdById String?    @map("created_by_id") @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, email])
+  @@map("invites")
+}
+
+// ─── Calendar and roster ─────────────────────────────────────────────────────
+
+model Term {
+  id        String     @id @default(uuid()) @db.Uuid
+  schoolId  String     @map("school_id") @db.Uuid
+  session   String // "2026/2027"
+  name      TermName
+  startsOn  DateTime   @map("starts_on") @db.Date
+  endsOn    DateTime   @map("ends_on") @db.Date
+  status    TermStatus @default(OPEN)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school           School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  enrolments       Enrolment[]
+  classFees        ClassFee[]
+  feeItems         FeeItem[]
+  statementImports StatementImport[]
+  rosterImports    RosterImport[]
+  transactions     Transaction[]
+  matchRuns        MatchRun[]
+  reports          Report[]
+
+  @@unique([schoolId, session, name])
+  @@map("terms")
+}
+
+model SchoolClass {
+  id        String   @id @default(uuid()) @db.Uuid
+  schoolId  String   @map("school_id") @db.Uuid
+  name      String // "Nursery 2"
+  code      String // "NUR2"
+  aliases   String[] @default([]) // ["NUR 2", "N2", "NURSERY TWO"], used to read class codes in narrations
+  sortOrder Int      @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school         School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  enrolments     Enrolment[]
+  classFees      ClassFee[]
+  feeItemClasses FeeItemClass[]
+
+  @@unique([schoolId, code])
+  @@index([schoolId, sortOrder])
+  @@map("classes")
+}
+
+// Siblings are the students who share a family.
+model Family {
+  id          String   @id @default(uuid()) @db.Uuid
+  schoolId    String   @map("school_id") @db.Uuid
+  displayName String   @map("display_name")
+  code        String? // the school's own family code from the roster, if it has one
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  guardians    Guardian[]
+  students     Student[]
+  payerAliases PayerAlias[]
+
+  @@unique([schoolId, code])
+  @@map("families")
+}
+
+model Guardian {
+  id             String   @id @default(uuid()) @db.Uuid
+  schoolId       String   @map("school_id") @db.Uuid
+  familyId       String   @map("family_id") @db.Uuid
+  fullName       String   @map("full_name")
+  relationship   String?
+  phoneEncrypted String?  @map("phone_encrypted") // AES-256-GCM ciphertext of the E.164 number
+  phoneHash      String?  @map("phone_hash") // keyed HMAC of the E.164 number, to find siblings by shared phone
+  email          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  family Family @relation(fields: [familyId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, familyId])
+  @@index([schoolId, phoneHash])
+  @@map("guardians")
+}
+
+model Student {
+  id         String        @id @default(uuid()) @db.Uuid
+  schoolId   String        @map("school_id") @db.Uuid
+  familyId   String        @map("family_id") @db.Uuid
+  firstName  String        @map("first_name")
+  middleName String?       @map("middle_name")
+  lastName   String        @map("last_name")
+  knownAs    String[]      @default([]) @map("known_as") // nicknames the school gives us, e.g. "Tobi"
+  externalId String?       @map("external_id") // the school's own student ID
+  status     StudentStatus @default(ACTIVE)
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  family       Family       @relation(fields: [familyId], references: [id], onDelete: NoAction)
+  enrolments   Enrolment[]
+  payerAliases PayerAlias[]
+
+  @@unique([schoolId, externalId])
+  @@index([schoolId, familyId])
+  @@index([schoolId, lastName])
+  @@map("students")
+}
+
+// A student in a class for one term. Balances hang off this row.
+model Enrolment {
+  id                 String   @id @default(uuid()) @db.Uuid
+  schoolId           String   @map("school_id") @db.Uuid
+  studentId          String   @map("student_id") @db.Uuid
+  termId             String   @map("term_id") @db.Uuid
+  classId            String   @map("class_id") @db.Uuid
+  openingBalanceKobo BigInt   @default(0) @map("opening_balance_kobo") // arrears carried in; negative = in credit
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school      School             @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student     Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  term        Term               @relation(fields: [termId], references: [id], onDelete: NoAction)
+  schoolClass SchoolClass        @relation(fields: [classId], references: [id], onDelete: NoAction)
+  feeItems    EnrolmentFeeItem[]
+  discounts   Discount[]
+  allocations Allocation[]
+
+  @@unique([studentId, termId])
+  @@index([schoolId, termId, classId])
+  @@map("enrolments")
+}
+
+// ─── Fees ────────────────────────────────────────────────────────────────────
+// Expected for a term = opening balance + class fee + chosen fee items − discounts,
+// computed only by expectedForEnrolment() in packages/shared.
+
+model ClassFee {
+  id         String   @id @default(uuid()) @db.Uuid
+  schoolId   String   @map("school_id") @db.Uuid
+  termId     String   @map("term_id") @db.Uuid
+  classId    String   @map("class_id") @db.Uuid
+  amountKobo BigInt   @map("amount_kobo")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term        Term        @relation(fields: [termId], references: [id], onDelete: Cascade)
+  schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: NoAction)
+
+  @@unique([termId, classId])
+  @@index([schoolId, termId])
+  @@map("class_fees")
+}
+
+// Optional extras such as school bus or feeding, billed only to students who take them.
+model FeeItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  schoolId   String   @map("school_id") @db.Uuid
+  termId     String   @map("term_id") @db.Uuid
+  name       String
+  amountKobo BigInt   @map("amount_kobo")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school     School             @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term       Term               @relation(fields: [termId], references: [id], onDelete: Cascade)
+  classes    FeeItemClass[]
+  enrolments EnrolmentFeeItem[]
+
+  @@unique([termId, name])
+  @@index([schoolId, termId])
+  @@map("fee_items")
+}
+
+// Which classes a fee item is offered to.
+model FeeItemClass {
+  schoolId  String @map("school_id") @db.Uuid
+  feeItemId String @map("fee_item_id") @db.Uuid
+  classId   String @map("class_id") @db.Uuid
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  feeItem     FeeItem     @relation(fields: [feeItemId], references: [id], onDelete: Cascade)
+  schoolClass SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@id([feeItemId, classId])
+  @@index([schoolId])
+  @@map("fee_item_classes")
+}
+
+// Which fee items a student takes this term.
+model EnrolmentFeeItem {
+  schoolId    String @map("school_id") @db.Uuid
+  enrolmentId String @map("enrolment_id") @db.Uuid
+  feeItemId   String @map("fee_item_id") @db.Uuid
+
+  school    School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  enrolment Enrolment @relation(fields: [enrolmentId], references: [id], onDelete: Cascade)
+  feeItem   FeeItem   @relation(fields: [feeItemId], references: [id], onDelete: NoAction)
+
+  @@id([enrolmentId, feeItemId])
+  @@index([schoolId, feeItemId])
+  @@map("enrolment_fee_items")
+}
+
+model Discount {
+  id          String         @id @default(uuid()) @db.Uuid
+  schoolId    String         @map("school_id") @db.Uuid
+  enrolmentId String         @map("enrolment_id") @db.Uuid
+  kind        DiscountKind
+  percentBps  Int?           @map("percent_bps") // PERCENT only, in basis points: 5000 = 50%
+  amountKobo  BigInt?        @map("amount_kobo") // FIXED only
+  reason      DiscountReason
+  note        String?
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school    School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  enrolment Enrolment @relation(fields: [enrolmentId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, enrolmentId])
+  @@map("discounts")
+}
+
+// ─── Statements ──────────────────────────────────────────────────────────────
+
+model BankAccount {
+  id                String   @id @default(uuid()) @db.Uuid
+  schoolId          String   @map("school_id") @db.Uuid
+  bankName          String   @map("bank_name")
+  accountNameMasked String?  @map("account_name_masked")
+  accountLast4      String   @map("account_last4") @db.VarChar(4)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school           School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  statementImports StatementImport[]
+
+  @@unique([schoolId, bankName, accountLast4])
+  @@map("bank_accounts")
+}
+
+// An encrypted file in object storage. The bytes in the bucket are ciphertext.
+model StoredFile {
+  id             String      @id @default(uuid()) @db.Uuid
+  schoolId       String      @map("school_id") @db.Uuid
+  purpose        FilePurpose
+  storageKey     String      @unique @map("storage_key")
+  wrappedDataKey String      @map("wrapped_data_key") // per-file AES-256 key, wrapped by the master key
+  iv             String
+  authTag        String      @map("auth_tag")
+  sha256         String // of the plaintext, to spot re-uploads of the same file
+  mimeType       String      @map("mime_type")
+  sizeBytes      Int         @map("size_bytes")
+  deleteAfter    DateTime?   @map("delete_after") @db.Date // retention (PLAN.md §2.6)
+  createdById    String?     @map("created_by_id") @db.Uuid
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school          School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  statementImport StatementImport?
+  rosterImport    RosterImport?
+  reportPdf       Report?          @relation("ReportPdf")
+  reportXlsx      Report?          @relation("ReportXlsx")
+
+  @@index([schoolId, sha256])
+  @@index([deleteAfter])
+  @@map("stored_files")
+}
+
+// Remembered column mapping, keyed by the file's header row so the next upload from the same bank maps itself.
+model ColumnMapping {
+  id              String      @id @default(uuid()) @db.Uuid
+  schoolId        String      @map("school_id") @db.Uuid
+  kind            MappingKind
+  bankName        String?     @map("bank_name") // null for roster mappings
+  headerSignature String      @map("header_signature")
+  mapping         Json
+  dateFormat      String?     @map("date_format")
+  headerRowIndex  Int         @map("header_row_index")
+  lastUsedAt      DateTime    @map("last_used_at") @db.Timestamptz(3)
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school           School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  statementImports StatementImport[]
+  rosterImports    RosterImport[]
+
+  @@unique([schoolId, kind, headerSignature])
+  @@map("column_mappings")
+}
+
+model StatementImport {
+  id                String       @id @default(uuid()) @db.Uuid
+  schoolId          String       @map("school_id") @db.Uuid
+  termId            String       @map("term_id") @db.Uuid
+  bankAccountId     String?      @map("bank_account_id") @db.Uuid
+  fileId            String?      @unique @map("file_id") @db.Uuid // null once retention deletes the file
+  mappingId         String?      @map("mapping_id") @db.Uuid
+  status            ImportStatus @default(UPLOADED)
+  periodStart       DateTime?    @map("period_start") @db.Date
+  periodEnd         DateTime?    @map("period_end") @db.Date
+  creditsCount      Int          @default(0) @map("credits_count")
+  debitsSkipped     Int          @default(0) @map("debits_skipped")
+  duplicatesSkipped Int          @default(0) @map("duplicates_skipped") // already imported from an overlapping statement
+  skippedRows       Json         @default("[]") @map("skipped_rows") // row numbers and reason codes only, never row contents
+  errorCode         String?      @map("error_code")
+  bankName          String?      @map("bank_name")
+  headerRowIndex    Int?         @map("header_row_index")
+  headerSignature   String?      @map("header_signature")
+  mappingUsed       Json?        @map("mapping_used") // the exact column mapping this import was run with
+  createdById       String?      @map("created_by_id") @db.Uuid // null until Phase 6 adds sign-in, and for system jobs
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt        DateTime?    @map("finished_at") @db.Timestamptz(3)
+
+  school       School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term         Term           @relation(fields: [termId], references: [id], onDelete: NoAction)
+  bankAccount  BankAccount?   @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  file         StoredFile?    @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  mapping      ColumnMapping? @relation(fields: [mappingId], references: [id], onDelete: SetNull)
+  transactions Transaction[]
+
+  @@index([schoolId, termId])
+  @@map("statement_imports")
+}
+
+model RosterImport {
+  id              String       @id @default(uuid()) @db.Uuid
+  schoolId        String       @map("school_id") @db.Uuid
+  termId          String       @map("term_id") @db.Uuid
+  fileId          String?      @unique @map("file_id") @db.Uuid
+  mappingId       String?      @map("mapping_id") @db.Uuid
+  status          ImportStatus @default(UPLOADED)
+  studentsCreated Int          @default(0) @map("students_created")
+  studentsUpdated Int          @default(0) @map("students_updated")
+  familiesCreated Int          @default(0) @map("families_created")
+  headerRowIndex  Int?         @map("header_row_index")
+  headerSignature String?      @map("header_signature")
+  mappingUsed     Json?        @map("mapping_used") // the exact column mapping this import was run with
+  groupByPhone    Boolean      @default(true) @map("group_by_phone") // siblings found by a shared parent's phone
+  skippedRows     Json         @default("[]") @map("skipped_rows") // row numbers and reason codes only
+  errorCode       String?      @map("error_code")
+  createdById     String?      @map("created_by_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt      DateTime?    @map("finished_at") @db.Timestamptz(3)
+
+  school  School         @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term    Term           @relation(fields: [termId], references: [id], onDelete: NoAction)
+  file    StoredFile?    @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  mapping ColumnMapping? @relation(fields: [mappingId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, termId])
+  @@map("roster_imports")
+}
+
+// A credit on a bank statement, or a cash/POS payment recorded by hand (then importId is null and recordedById says
+// who entered it). Debit rows are counted and dropped at import (data minimisation).
+model Transaction {
+  id           String             @id @default(uuid()) @db.Uuid
+  schoolId     String             @map("school_id") @db.Uuid
+  termId       String             @map("term_id") @db.Uuid
+  importId     String?            @map("import_id") @db.Uuid
+  recordedById String?            @map("recorded_by_id") @db.Uuid
+  postedAt     DateTime?          @map("posted_at") @db.Timestamptz(3) // null when the bank gives no time
+  valueDate    DateTime           @map("value_date") @db.Date
+  amountKobo   BigInt             @map("amount_kobo")
+  narration    String // exactly as on the statement
+  senderName   String?            @map("sender_name")
+  reference    String?
+  channel      TransactionChannel @default(OTHER)
+  fingerprint  String // hash of the normalised row, so overlapping statements don't double-import
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school          School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term            Term                @relation(fields: [termId], references: [id], onDelete: NoAction)
+  statementImport StatementImport?    @relation(fields: [importId], references: [id], onDelete: Cascade)
+  outcome         TransactionOutcome?
+  allocations     Allocation[]
+  payerAliases    PayerAlias[]
+
+  @@unique([schoolId, fingerprint])
+  @@index([schoolId, termId, valueDate])
+  @@index([importId])
+  @@map("transactions")
+}
+
+// ─── Matching ────────────────────────────────────────────────────────────────
+
+model MatchRun {
+  id            String         @id @default(uuid()) @db.Uuid
+  schoolId      String         @map("school_id") @db.Uuid
+  termId        String         @map("term_id") @db.Uuid
+  engineVersion String         @map("engine_version")
+  status        MatchRunStatus @default(RUNNING)
+  fromScratch   Boolean        @default(false) @map("from_scratch") // operator-only "re-match this term from scratch"
+  triggeredById String?        @map("triggered_by_id") @db.Uuid // null when triggered by an import
+  stats         Json           @default("{}")
+  startedAt     DateTime       @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt    DateTime?      @map("finished_at") @db.Timestamptz(3)
+
+  school   School               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term     Term                 @relation(fields: [termId], references: [id], onDelete: NoAction)
+  outcomes TransactionOutcome[]
+
+  @@index([schoolId, termId, startedAt])
+  @@map("match_runs")
+}
+
+// What happened to one credit. CONFIRMED, NOT_A_FEE and DUPLICATE are decisions made by people
+// and are never changed by a re-run.
+model TransactionOutcome {
+  id            String        @id @default(uuid()) @db.Uuid
+  schoolId      String        @map("school_id") @db.Uuid
+  transactionId String        @unique @map("transaction_id") @db.Uuid
+  matchRunId    String?       @map("match_run_id") @db.Uuid
+  status        OutcomeStatus
+  method        MatchMethod?
+  viaRule       Boolean       @default(false) @map("via_rule") // matched through a remembered payer
+  confidence    Int // 0–100; shown only as words in the UI
+  reasons       Json          @default("[]") // [{ code, ...params }]; sentences come from reasonText()
+  flags         Json          @default("[]")
+  suggestion    Json? // likely match and suggested split, for transfers to confirm
+  engineVersion String        @map("engine_version")
+  decidedById   String?       @map("decided_by_id") @db.Uuid // set only when a person decided
+  decidedAt     DateTime?     @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?       @map("decision_note")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  matchRun    MatchRun?   @relation(fields: [matchRunId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, status])
+  @@map("transaction_outcomes")
+}
+
+// Part of a credit applied to one student's term. Exists only for AUTO_MATCHED or CONFIRMED outcomes,
+// and a transaction's allocations always sum to its amount.
+model Allocation {
+  id            String   @id @default(uuid()) @db.Uuid
+  schoolId      String   @map("school_id") @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  enrolmentId   String   @map("enrolment_id") @db.Uuid
+  amountKobo    BigInt   @map("amount_kobo")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school      School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  enrolment   Enrolment   @relation(fields: [enrolmentId], references: [id], onDelete: NoAction)
+
+  @@unique([transactionId, enrolmentId])
+  @@index([schoolId, enrolmentId])
+  @@map("allocations")
+}
+
+// A remembered payer: learned when a person confirms a transfer, e.g. "MUMMY TOBI" -> Tobi Akinola.
+model PayerAlias {
+  id                  String    @id @default(uuid()) @db.Uuid
+  schoolId            String    @map("school_id") @db.Uuid
+  kind                AliasKind
+  normalisedText      String    @map("normalised_text")
+  familyId            String    @map("family_id") @db.Uuid
+  studentId           String?   @map("student_id") @db.Uuid // null when the payer pays for the whole family
+  sourceTransactionId String?   @map("source_transaction_id") @db.Uuid
+  createdById         String?   @map("created_by_id") @db.Uuid
+  disabledAt          DateTime? @map("disabled_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  school            School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  family            Family       @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  student           Student?     @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  sourceTransaction Transaction? @relation(fields: [sourceTransactionId], references: [id], onDelete: SetNull)
+
+  @@unique([schoolId, kind, normalisedText])
+  @@index([schoolId, familyId])
+  @@map("payer_aliases")
+}
+
+// ─── Reports and audit ───────────────────────────────────────────────────────
+
+model Report {
+  id            String       @id @default(uuid()) @db.Uuid
+  schoolId      String       @map("school_id") @db.Uuid
+  termId        String       @map("term_id") @db.Uuid
+  status        ReportStatus @default(QUEUED)
+  asOf          DateTime     @map("as_of") @db.Date
+  periodStart   DateTime     @map("period_start") @db.Date
+  periodEnd     DateTime     @map("period_end") @db.Date
+  nextReportOn  DateTime     @map("next_report_on") @db.Date
+  snapshot      Json? // every figure in the report, so it can be regenerated identically
+  pdfFileId     String?      @unique @map("pdf_file_id") @db.Uuid
+  xlsxFileId    String?      @unique @map("xlsx_file_id") @db.Uuid
+  generatedById String?      @map("generated_by_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school   School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  term     Term        @relation(fields: [termId], references: [id], onDelete: NoAction)
+  pdfFile  StoredFile? @relation("ReportPdf", fields: [pdfFileId], references: [id], onDelete: SetNull)
+  xlsxFile StoredFile? @relation("ReportXlsx", fields: [xlsxFileId], references: [id], onDelete: SetNull)
+
+  @@index([schoolId, termId, createdAt])
+  @@map("reports")
+}
+
+// Append-only (Phase 6 revokes UPDATE/DELETE from the app's DB role). No foreign keys on purpose:
+// entries must outlive "delete everything" and deleted users. IDs and codes only, never personal data.
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  schoolId    String?  @map("school_id") @db.Uuid // null for platform-level actions
+  actorUserId String?  @map("actor_user_id") @db.Uuid // null for system jobs
+  action      String // e.g. "transfer.confirm", "debtors.download"
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  requestId   String?  @map("request_id")
+  meta        Json     @default("{}")
+  at          DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([schoolId, at])
+  @@index([actorUserId, at])
+  @@map("audit_logs")
+}

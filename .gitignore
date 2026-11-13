@@ -1,0 +1,23 @@
+node_modules/
+dist/
+dist-worker/
+coverage/
+*.log
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+
+# Local encrypted uploads (development file store)
+.data/
+
+# Never commit real statements or rosters. Generated fixtures live in packages/fixtures/output.
+packages/fixtures/output/
+*.local.csv
+*.local.xlsx
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

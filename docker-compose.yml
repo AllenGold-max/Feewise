@@ -1,0 +1,141 @@
+# Local development only. Credentials here are throwaway dev values.
+#
+#   docker compose up -d                  postgres, redis, minio (then run the apps with `pnpm dev`)
+#   docker compose --profile app up -d    ...plus packages, api, worker and web in containers
+#
+# Ports bind to 127.0.0.1 so local personal data is never exposed on the network.
+
+name: feewise
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/dev.Dockerfile
+  profiles: [app]
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    NODE_ENV: development
+    DATABASE_URL: postgresql://feewise:feewise@postgres:5432/feewise?schema=public
+    DATABASE_URL_APP: postgresql://feewise_app:feewise_app@postgres:5432/feewise?schema=public
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://minio:9000
+    # File events don't cross the Windows -> Linux bind mount, so watchers poll.
+    CHOKIDAR_USEPOLLING: 'true'
+    TSC_WATCHFILE: DynamicPriorityPolling
+    TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling
+  volumes:
+    - .:/app
+    # Keep the container's Linux node_modules separate from the host's.
+    - /app/node_modules
+    - /app/apps/api/node_modules
+    - /app/apps/web/node_modules
+    - /app/packages/shared/node_modules
+    - /app/packages/matching/node_modules
+    - /app/packages/fixtures/node_modules
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: feewise
+      POSTGRES_PASSWORD: feewise
+      POSTGRES_DB: feewise
+      TZ: UTC
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates the restricted feewise_app role on first start (row-level security, PLAN.md §9).
+      - ./apps/api/prisma/roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U feewise -d feewise']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - 127.0.0.1:6379:6379
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: feewise
+      MINIO_ROOT_PASSWORD: feewise-dev-secret
+    ports:
+      - 127.0.0.1:9000:9000
+      - 127.0.0.1:9001:9001
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Builds packages/* to dist and keeps them rebuilt, so api/worker don't race on the same output.
+  packages:
+    <<: *app
+    command: sh -c "pnpm build:packages && pnpm dev:packages"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -f packages/shared/dist/index.js && test -f packages/matching/dist/index.js && test -f packages/fixtures/dist/index.js
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  api:
+    <<: *app
+    command: pnpm --filter @feewise/api start:dev
+    ports:
+      - 127.0.0.1:3000:3000
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      packages: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    <<: *app
+    command: pnpm --filter @feewise/api start:dev:worker
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      packages: { condition: service_healthy }
+
+  web:
+    <<: *app
+    command: pnpm --filter @feewise/web exec vite --host 0.0.0.0
+    environment:
+      <<: *app-env
+      VITE_API_PROXY_TARGET: http://api:3000
+    ports:
+      - 127.0.0.1:5173:5173
+    depends_on:
+      api: { condition: service_started }
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:

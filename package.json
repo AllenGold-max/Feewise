@@ -1,0 +1,35 @@
+{
+  "name": "feewise",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build:packages": "pnpm --filter \"./packages/**\" build",
+    "dev:packages": "pnpm --filter \"./packages/**\" --parallel dev",
+    "dev": "pnpm build:packages && concurrently -k -n pkgs,api,worker,web -c gray,green,yellow,cyan \"pnpm dev:packages\" \"pnpm --filter @feewise/api dev\" \"pnpm --filter @feewise/api dev:worker\" \"pnpm --filter @feewise/web dev\"",
+    "dev:lite": "pnpm build:packages && concurrently -k -n api,web -c green,cyan \"pnpm --filter @feewise/api dev\" \"pnpm --filter @feewise/web dev\"",
+    "build": "pnpm build:packages && pnpm --filter \"./apps/**\" build",
+    "test": "pnpm -r test",
+    "lint": "eslint .",
+    "typecheck": "pnpm build:packages && pnpm -r typecheck",
+    "format": "prettier --write .",
+    "db:migrate": "pnpm --filter @feewise/api db:migrate",
+    "db:seed": "pnpm --filter @feewise/api db:seed",
+    "db:reseed": "pnpm --filter @feewise/api db:reseed",
+    "db:studio": "pnpm --filter @feewise/api db:studio"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.1",
+    "@types/node": "^22.15.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.25.1",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0",
+    "vitest": "^3.1.2"
+  }
+}

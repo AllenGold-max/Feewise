@@ -1,0 +1,7 @@
+{
+  // Separate output dir so the api and worker watchers in dev don't overwrite each other.
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "outDir": "dist-worker"
+  }
+}

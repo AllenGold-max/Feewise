@@ -1,0 +1,28 @@
+/* Feewise design tokens (PLAN.md §10). Use these, never raw hex values, in components. */
+:root {
+  --fw-green-700: #1e5b4f;
+  --fw-green-900: #143f37;
+  --fw-cream: #fbf7f0;
+  --fw-surface: #ffffff;
+  --fw-ink: #1f2a2e;
+  --fw-muted: #5b6b70;
+  --fw-line: #e6dfd3;
+
+  /* Amber fill is never used for text; use --fw-amber-text. */
+  --fw-amber: #c77d1a;
+  --fw-amber-text: #8a5a0b;
+  --fw-amber-bg: #fdf1dc;
+
+  --fw-clay: #b5472f;
+  --fw-clay-bg: #fbe9e4;
+
+  --fw-ok: #2f7d4f;
+  --fw-ok-bg: #e5f2ea;
+
+  --fw-font-display: 'Fraunces Variable', Georgia, serif;
+  --fw-font-body: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --fw-text-body: 17px;
+  --fw-text-money: 16px;
+  --fw-tap: 44px;
+}

@@ -1,0 +1,63 @@
+{
+  "name": "@feewise/api",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "start:dev": "nest start --watch --preserveWatchOutput",
+    "start:dev:worker": "nest start --watch --preserveWatchOutput -p tsconfig.worker.json --entryFile worker",
+    "dev": "dotenv -e ../../.env -- pnpm start:dev",
+    "dev:worker": "dotenv -e ../../.env -- pnpm start:dev:worker",
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "start:worker": "node dist/worker.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "test:int": "dotenv -e ../../.env -- vitest run --config vitest.integration.config.ts",
+    "prisma": "dotenv -e ../../.env -- prisma",
+    "db:migrate": "dotenv -e ../../.env -- prisma migrate dev",
+    "db:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "db:seed": "dotenv -e ../../.env -- prisma db seed",
+    "db:reseed": "dotenv -e ../../.env -- prisma db seed -- --reset",
+    "db:studio": "dotenv -e ../../.env -- prisma studio",
+    "postinstall": "prisma generate",
+    "ops": "dotenv -e ../../.env -- tsx src/cli/ops.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@feewise/matching": "workspace:*",
+    "@feewise/shared": "workspace:*",
+    "@fontsource/fraunces": "^5.2.5",
+    "@nestjs/bullmq": "^11.0.2",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@node-rs/argon2": "^2.0.2",
+    "@prisma/client": "^6.7.0",
+    "@react-pdf/renderer": "^4.3.0",
+    "bullmq": "^5.52.0",
+    "exceljs": "^4.4.0",
+    "inter-ui": "^3.19.3",
+    "ioredis": "^5.6.1",
+    "nestjs-pino": "^4.4.0",
+    "papaparse": "^5.5.2",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "react": "^19.1.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@feewise/fixtures": "workspace:*",
+    "@nestjs/cli": "^11.0.7",
+    "@types/multer": "^1.4.12",
+    "@types/papaparse": "^5.3.15",
+    "@types/react": "^19.1.2",
+    "dotenv-cli": "^8.0.0",
+    "pino-pretty": "^13.0.0",
+    "prisma": "^6.7.0",
+    "tsx": "^4.19.4"
+  }
+}

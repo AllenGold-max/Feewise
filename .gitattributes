@@ -1,0 +1,8 @@
+# Keep LF everywhere (matches .editorconfig); Docker and shell scripts break on CRLF.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.xlsx binary
+*.pdf binary
+*.woff2 binary
