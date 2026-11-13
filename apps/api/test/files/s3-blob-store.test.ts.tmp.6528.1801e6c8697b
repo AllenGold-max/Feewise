@@ -1,0 +1,135 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { S3BlobStore, S3Error, type S3Config } from '../../src/core/files/s3-blob-store';
+import { sha256Hex, signRequest } from '../../src/core/files/sigv4';
+
+// A tiny stand-in for S3: stores objects in memory and, like the real thing, rejects any request whose signature
+// or body hash doesn't match.
+const ACCESS = 'test-access';
+const SECRET = 'test-secret';
+const KEY = 'a1b2c3-school/f9e8d7-file.bin';
+
+let server: Server;
+let objects: Map<string, Buffer>;
+let seen: Array<{ method: string; path: string; host: string }>;
+let failNext: number[]; // statuses to answer with before behaving
+let config: S3Config;
+
+beforeEach(async () => {
+  objects = new Map();
+  seen = [];
+  failNext = [];
+  server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const host = req.headers.host!;
+      seen.push({ method: req.method!, path: req.url!, host });
+      const forced = failNext.shift();
+      if (forced) return void res.writeHead(forced).end('<Error>do not leak me</Error>');
+
+      const amzDate = String(req.headers['x-amz-date']);
+      const expected = signRequest({
+        method: req.method!,
+        host,
+        path: req.url!,
+        headers: req.headers['content-type'] ? { 'content-type': String(req.headers['content-type']) } : {},
+        payloadHash: String(req.headers['x-amz-content-sha256']),
+        accessKey: ACCESS,
+        secretKey: SECRET,
+        region: 'eu-west-1',
+        now: new Date(`${amzDate.slice(0, 4)}-${amzDate.slice(4, 6)}-${amzDate.slice(6, 8)}T${amzDate.slice(9, 11)}:${amzDate.slice(11, 13)}:${amzDate.slice(13, 15)}Z`),
+      });
+      const bodyHashOk = sha256Hex(body) === req.headers['x-amz-content-sha256'];
+      if (!bodyHashOk || expected.Authorization !== req.headers.authorization) return void res.writeHead(403).end();
+
+      if (req.method === 'PUT') {
+        objects.set(req.url!, body);
+        return void res.writeHead(200).end();
+      }
+      const object = objects.get(req.url!);
+      if (req.method === 'GET') return object ? void res.writeHead(200).end(object) : void res.writeHead(404).end();
+      if (req.method === 'DELETE') {
+        objects.delete(req.url!);
+        return void res.writeHead(204).end();
+      }
+      res.writeHead(405).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  config = {
+    endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    bucket: 'feewise-files',
+    accessKey: ACCESS,
+    secretKey: SECRET,
+    region: 'eu-west-1',
+    pathStyle: true,
+  };
+});
+
+afterEach(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+const store = (overrides: Partial<S3Config> = {}) => new S3BlobStore({ ...config, ...overrides }, fetch, () => new Date(), 1);
+
+describe('S3BlobStore', () => {
+  it('writes, reads back and removes ciphertext with signed requests', async () => {
+    const s3 = store();
+    const bytes = Buffer.from([0, 1, 2, 250, 251, 252]);
+    await s3.write(KEY, bytes);
+    expect(objects.get(`/feewise-files/${KEY}`)).toEqual(bytes);
+    expect(await s3.read(KEY)).toEqual(bytes);
+    await s3.remove(KEY);
+    expect(objects.size).toBe(0);
+    expect(seen.map((r) => r.method)).toEqual(['PUT', 'GET', 'DELETE']);
+  });
+
+  it('treats removing a missing object as done, and reading one as an error', async () => {
+    const s3 = store();
+    await expect(s3.remove(KEY)).resolves.toBeUndefined();
+    await expect(s3.read(KEY)).rejects.toMatchObject({ name: 'S3Error', status: 404 });
+  });
+
+  it('retries a busy or dropped service, then succeeds', async () => {
+    const s3 = store();
+    failNext = [503, 500];
+    await s3.write(KEY, Buffer.from('x'));
+    expect(seen).toHaveLength(3);
+    expect(objects.size).toBe(1);
+  });
+
+  it('gives up after three tries, without leaking the response body', async () => {
+    const s3 = store();
+    failNext = [503, 503, 503];
+    const error = await s3.write(KEY, Buffer.from('x')).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(S3Error);
+    expect((error as S3Error).message).toBe('S3 PUT failed (503)');
+    expect(seen).toHaveLength(3);
+  });
+
+  it('does not retry a refusal such as wrong credentials', async () => {
+    const s3 = store({ secretKey: 'wrong-secret' });
+    await expect(s3.write(KEY, Buffer.from('x'))).rejects.toMatchObject({ status: 403 });
+    expect(seen).toHaveLength(1);
+    expect(objects.size).toBe(0);
+  });
+
+  it('refuses keys that aren’t Feewise’s own', async () => {
+    const s3 = store();
+    for (const key of ['../etc/passwd', 'a/b.txt', 'a/b/c.bin', '']) {
+      await expect(s3.write(key, Buffer.from('x'))).rejects.toThrow('Unsafe storage key');
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it('can address the bucket as a host name instead of a path (AWS style)', () => {
+    const s3 = new S3BlobStore({ ...config, endpoint: 'https://s3.eu-west-1.amazonaws.com', pathStyle: false });
+    const located = (s3 as unknown as { locate(key: string): { url: string; host: string; path: string } }).locate(KEY);
+    expect(located).toEqual({
+      url: `https://feewise-files.s3.eu-west-1.amazonaws.com/${KEY}`,
+      host: 'feewise-files.s3.eu-west-1.amazonaws.com',
+      path: `/${KEY}`,
+    });
+  });
+});
