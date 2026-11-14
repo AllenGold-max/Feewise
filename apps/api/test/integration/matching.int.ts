@@ -2,18 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { statementToXlsx, type BrookfieldFixture } from '@feewise/fixtures';
+import type { BrookfieldFixture } from '@feewise/fixtures';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditService } from '../../src/core/audit/audit.service';
-import { LocalDiskBlobStore } from '../../src/core/files/blob-store';
-import { FileStore } from '../../src/core/files/file-store';
 import type { PrismaService } from '../../src/core/prisma.service';
 import { runWithContext } from '../../src/core/request-context';
 import { createTenantClient } from '../../src/core/tenant/tenant-db';
 import { seedBrookfield } from '../../src/dev/seed-brookfield';
-import { StatementImportService } from '../../src/modules/imports/statement-import.service';
-import { StatementImporter } from '../../src/modules/imports/statement-importer';
+import { seedBrookfieldStatement } from '../../src/dev/seed-brookfield-statement';
 import { MatchService } from '../../src/modules/matching/match.service';
 import { TransfersService } from '../../src/modules/matching/transfers.service';
 import { RosterService } from '../../src/modules/roster/roster.service';
@@ -22,10 +19,7 @@ const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL_TEST }
 const root = mkdtempSync(join(tmpdir(), 'feewise-match-'));
 const db = createTenantClient(prisma);
 const audit = new AuditService(prisma as unknown as PrismaService);
-const files = new FileStore(db, new LocalDiskBlobStore(root), randomBytes(32));
 const noQueue = { add: async () => undefined };
-const imports = new StatementImportService(db, files, audit, noQueue);
-const importer = new StatementImporter(db, files, audit);
 const matching = new MatchService(db, audit, noQueue);
 const transfers = new TransfersService(db, audit);
 const roster = new RosterService(db, audit);
@@ -48,14 +42,11 @@ beforeAll(async () => {
   fx = seeded.fixture;
   schoolId = seeded.schoolId;
   termId = (await prisma.term.findFirstOrThrow({ where: { schoolId } })).id;
-  await asBrookfield(async () => {
-    const detail = await imports.upload(await statementToXlsx(fx.school.name, fx.september));
-    await imports.confirm(detail.id, {
-      mapping: detail.suggestedMapping!,
-      bankName: 'GTBank',
-      remember: false,
-    });
-    await importer.run(detail.id);
+  demoSeedResult = await seedBrookfieldStatement(prisma, {
+    schoolId,
+    fixture: fx,
+    fileStorageDir: root,
+    fileMasterKey: randomBytes(32),
   });
 }, 300_000);
 
@@ -67,14 +58,29 @@ afterAll(async () => {
 });
 
 const septAmount = new Map<string, number>();
+let demoSeedResult: Awaited<ReturnType<typeof seedBrookfieldStatement>>;
 
 describe('matching the September statement', () => {
-  it('auto-matches 240 transfers and leaves 7 for a person', async () => {
-    const run = await asBrookfield(() =>
-      matching.run(termId, { fromScratch: false, triggeredById: null }),
-    );
-    expect(run).toMatchObject({ status: 'DONE', credits: 247, matched: 240, toConfirm: 7 });
+  it('seeds the demo statement once and leaves existing payment data untouched', async () => {
+    expect(demoSeedResult).toMatchObject({
+      status: 'created',
+      credits: 247,
+      matched: 240,
+      toConfirm: 7,
+    });
 
+    const again = await seedBrookfieldStatement(prisma, {
+      schoolId,
+      fixture: fx,
+      fileStorageDir: root,
+      fileMasterKey: randomBytes(32),
+    });
+    expect(again).toEqual({ status: 'already-populated' });
+    expect(await prisma.statementImport.count({ where: { schoolId } })).toBe(1);
+    expect(await prisma.transaction.count({ where: { schoolId } })).toBe(247);
+  });
+
+  it('keeps 240 transfers matched and 7 for a person after the demo seed', async () => {
     const counts = (
       await asBrookfield(() => transfers.list({ status: 'ALL', page: 1, pageSize: 1 }))
     ).counts;

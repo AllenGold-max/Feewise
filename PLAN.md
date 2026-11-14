@@ -3,7 +3,7 @@
 Feewise reconciles school-fee bank transfers against student lists for private schools in Nigeria.
 This file is the source of truth for scope, design and phase status. Update it whenever a decision changes.
 
-**Status:** **Phase 9 done (2026-10-26), waiting for review.** A school can now run its whole year in Feewise: change classes, fees and extras, move students or mark them as left, and start the next term with balances, extras and scholarships carried forward and classes promoted at a new session. V1 is complete; V2 (expenses first) is planned in §13.
+**Status:** **Phase 10 done (2026-11-14), waiting for review.** The demo opens with a Brookfield statement, accepts drag-and-drop uploads, and lets bursars and proprietors record cash, POS or other payments. V1 is complete; V2 (expenses first) is planned in §13.
 
 ---
 
@@ -69,6 +69,7 @@ This file is the source of truth for scope, design and phase status. Update it w
 | 2026-10-26 | **Starting the next term is refused while transfers wait to be confirmed**, unless the school ticks "carry the balances forward anyway" | An unconfirmed payment isn't counted, so its child's balance would be carried too high |
 | 2026-10-26 | A statement uploaded after the next term has started belongs to the new term, even for payments dated in the old one | The old term's balances were carried forward, so a late payment correctly reduces the carried arrears |
 | 2026-10-26 | **V2 planned** (§13): expenses and income against expenses is the major upgrade; then dedicated account numbers, payment links, automatic reminders, receipts, email, bank feeds, payment plans, school groups and a parent portal | Agreed with the product owner after Phase 8 |
+| 2026-11-14 | The Brookfield demo seed adds the September statement only when its open term has no statement imports or payments; bursars and proprietors can record cash, POS or other payments directly against students | A useful first login should have realistic data, while an idempotent seed must never mix fixture data into school activity |
 
 ## 2. Assumptions to check (not blocking; defaults shown)
 
@@ -324,7 +325,7 @@ Built from a `ReportSnapshot`: one pure function turns the DB data into all the 
 
 **Type**: **Fraunces** (600, soft) for page titles and the report title, giving warmth. **Inter** for everything else, with tabular figures for money. Inter covers the ₦ glyph, which gets checked in Phase 1. Both fonts are self-hosted (no third-party font requests, which also lets Chromium render PDFs offline). Body text is 17px on phones with a 1.5 line height, money in tables is 16px, tap targets are ≥ 44px.
 
-**Layout**: mobile first. A bottom tab bar on phones (Home · To confirm · Who owes · Reports) and a sidebar on desktop. Tables turn into cards under 640px. The "To confirm" count badge shows on every screen.
+**Layout**: mobile first. A bottom tab bar on phones (Home · To confirm · Who owes · Reports), a Menu for other pages including Payments, and a sidebar on desktop. Tables turn into cards under 640px. The "To confirm" count badge shows on every screen.
 
 **Money display**: `₦1,234,500` with no kobo in summaries, and `₦1,234,500.00` only on transaction details. Large summary figures read `₦13.4m`.
 
@@ -414,6 +415,13 @@ Each phase ends with something runnable, a summary (what changed, how to run it,
 - [x] Start the next term: First → Second → Third → First of the next session; dates; at a new session, where each class goes (default: up one; the top class leaves). A live summary of who continues, who leaves, arrears and credit carried. Copies fees, extras, scholarships; carries balances; closes the old term in one transaction. Refused while transfers wait unless the school chooses otherwise.
 - [x] Tests: rollover rules (6 unit tests) and the school year on Brookfield (fees, classes, extras, carrying balances both ways, promotions and graduation).
 - **See it**: as the proprietor, open School setup, change a fee, then Start Second Term and read the summary before pressing Start.
+
+### Phase 10: Complete the demo payment workflows
+- [x] `pnpm db:seed` adds Brookfield's September statement through the normal encrypted upload/import/matching services when its open term is empty. It is safe to re-run and skips terms that already have imports or payments.
+- [x] Statements keeps its file picker and also accepts dropped CSV and XLSX files.
+- [x] Payments is linked from the desktop sidebar and phone Menu. Bursars and proprietors can record cash, POS or other payments for one or more students; the existing API validates, audits and applies the payment.
+- [x] Tests cover the seeded 247/240/7 result, seed idempotency, and role-based access to manual payment entry.
+- **See it**: run `pnpm db:seed`, open Bank statements to see the imported Brookfield statement and its seven payments to confirm, then use Payments → Record a cash, POS or other payment as the bursar or proprietor.
 
 ## 12. Later (not v1)
 PDF statement parser (plugs into §5) · phone OTP login · direct bank feeds (Mono/Okra) · WhatsApp Business API sending · splitting instalments across siblings by fee share · parent self-service receipt upload.

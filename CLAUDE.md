@@ -24,7 +24,7 @@ cp .env.example .env                      # (PowerShell: Copy-Item .env.example 
 docker compose up -d                      # postgres, redis, minio
 psql -U postgres -d feewise -f apps/api/prisma/roles.sql  # once, as a superuser: the restricted feewise_app role (RLS)
 pnpm --filter @feewise/api db:migrate --name <what_changed>  # prisma migrate dev
-pnpm db:seed                              # Brookfield + Riverside + demo users (skips what exists)
+pnpm db:seed                              # Brookfield + Riverside + demo users + sample September statement
 pnpm db:reseed                            # delete Brookfield only, then seed it again
 pnpm --filter @feewise/api ops <command>  # create-operator <email> <name> | assign-operator <email> <slug> | reset-password <email>
 pnpm --filter @feewise/fixtures generate  # write statements, answer key, roster CSV to packages/fixtures/output

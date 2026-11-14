@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Card, ErrorMessage, Loading, PageTitle } from '../components/ui';
 import { useAbilities, useImports, useUploadStatement } from '../lib/api';
@@ -28,10 +28,17 @@ export function StatementsPage() {
   const imports = useImports(slug);
   const upload = useUploadStatement(slug);
   const { can } = useAbilities(slug);
+  const [dragging, setDragging] = useState(false);
 
   const onFile = (file: File | undefined) => {
     if (!file) return;
     upload.mutate(file, { onSuccess: (detail) => navigate(detail.id) });
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    onFile(event.dataTransfer.files[0]);
   };
 
   return (
@@ -42,18 +49,42 @@ export function StatementsPage() {
       />
 
       {can.upload ? (
-        <Card className="mb-6">
+        <Card
+          className={`mb-6 transition-colors ${dragging ? 'border-fw-green-700 bg-fw-cream' : ''}`}
+        >
           <p className="font-semibold">Upload a statement</p>
           <p className="mt-1 text-fw-muted">
             Download it from your bank as Excel (.xlsx) or CSV. Payments out are skipped: Feewise
             only keeps money coming in.
           </p>
+          <div
+            onDragEnter={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragOver={(event) => event.preventDefault()}
+            onDragLeave={(event) => {
+              if (!(
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              )) {
+                setDragging(false);
+              }
+            }}
+            onDrop={onDrop}
+            className="mt-4 rounded-xl border border-dashed border-fw-line p-4 text-center text-fw-muted"
+          >
+            Drop an Excel or CSV statement here, or choose a file below.
+          </div>
           <input
             ref={input}
             type="file"
             accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             className="sr-only"
-            onChange={(e) => onFile(e.target.files?.[0])}
+            onChange={(e) => {
+              onFile(e.target.files?.[0]);
+              e.currentTarget.value = '';
+            }}
           />
           <button
             type="button"

@@ -5,6 +5,7 @@ import type { AnyRole, Me } from '@feewise/shared';
 export type Abilities = {
   decide: boolean;
   upload: boolean;
+  recordManualPayments: boolean;
   runMatching: boolean;
   managePeople: boolean;
   viewAudit: boolean;
@@ -26,6 +27,7 @@ export function abilitiesFor(role: AnyRole | null): Abilities {
   return {
     decide: role === 'OPERATOR' || role === 'BURSAR',
     upload: role === 'OPERATOR' || role === 'BURSAR',
+    recordManualPayments: role === 'BURSAR' || role === 'PROPRIETOR',
     runMatching: role === 'OPERATOR',
     managePeople: role === 'OPERATOR' || role === 'PROPRIETOR',
     viewAudit: role === 'OPERATOR' || role === 'PROPRIETOR',

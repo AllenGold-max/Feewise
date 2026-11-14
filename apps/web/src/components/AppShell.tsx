@@ -17,6 +17,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { to: '', label: 'Home', icon: HomeIcon, end: true, phone: true },
   { to: 'confirm', label: 'To confirm', icon: CheckIcon, end: false, badge: true, phone: true },
+  { to: 'payments', label: 'Payments', icon: PaymentsIcon, end: false, phone: false },
   { to: 'who-owes', label: 'Who owes', icon: OwesIcon, end: false, phone: true },
   { to: 'reports', label: 'Reports', icon: ChartIcon, end: false, phone: true },
   { to: 'students', label: 'Students', icon: PeopleIcon, end: false, phone: false },
@@ -337,6 +338,22 @@ function DocumentIcon() {
         strokeLinejoin="round"
       />
       <path d="M14 3v4h4M8.5 12h7M8.5 16h7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PaymentsIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 9h18M7 15h4" strokeLinecap="round" />
     </svg>
   );
 }

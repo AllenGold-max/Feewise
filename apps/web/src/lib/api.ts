@@ -34,6 +34,8 @@ import type {
   ImportPreview,
   ImportSummary,
   MatchRunSummary,
+  RecordPayment,
+  RecordedPayment,
   SchoolOverview,
   SchoolSummary,
   StatementMapping,
@@ -246,9 +248,18 @@ export function useRunMatching(slug: string) {
   });
 }
 
+export function useRecordManualPayment(slug: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: RecordPayment) =>
+      apiSend<RecordedPayment>(`${school(slug)}/manual-payments`, input),
+    onSuccess: () => refreshAfterDecision(client, slug),
+  });
+}
+
 // ─── Review (transfers to confirm) ───
 
-/** After a decision or an undo, everything that shows payments, balances or counts is out of date. */
+/** After a decision, hand-recorded payment or undo, payments, balances and counts are out of date. */
 function refreshAfterDecision(client: ReturnType<typeof useQueryClient>, slug: string) {
   for (const key of [
     'transfers',

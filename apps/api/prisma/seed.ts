@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { parseKey } from '../src/core/crypto/field-cipher';
+import { seedBrookfieldStatement } from '../src/dev/seed-brookfield-statement';
 import { seedBrookfield } from '../src/dev/seed-brookfield';
 import { seedRiverside } from '../src/dev/seed-riverside';
 import { seedUsers } from '../src/dev/seed-users';
@@ -23,13 +24,24 @@ async function main(): Promise<void> {
   };
   const prisma = new PrismaClient();
   try {
-    const { outcome, fixture: fx } = await seedBrookfield(prisma, keys, {
+    const brookfield = await seedBrookfield(prisma, keys, {
       reset: process.argv.includes('--reset'),
     });
     console.log(
-      outcome === 'exists'
+      brookfield.outcome === 'exists'
         ? 'seed: Brookfield Academy already exists. Run `pnpm db:reseed` to recreate it.'
-        : `seed: Brookfield Academy ${outcome} (${fx.classes.length} classes, ${fx.families.length} families, ${fx.guardians.length} guardians, ${fx.students.length} students)`,
+        : `seed: Brookfield Academy ${brookfield.outcome} (${brookfield.fixture.classes.length} classes, ${brookfield.fixture.families.length} families, ${brookfield.fixture.guardians.length} guardians, ${brookfield.fixture.students.length} students)`,
+    );
+    const demoStatement = await seedBrookfieldStatement(prisma, {
+      schoolId: brookfield.schoolId,
+      fixture: brookfield.fixture,
+      fileStorageDir: process.env.FILE_STORAGE_DIR ?? '.data/files',
+      fileMasterKey: parseKey(process.env.FILE_MASTER_KEY ?? '', 'FILE_MASTER_KEY'),
+    });
+    console.log(
+      demoStatement.status === 'created'
+        ? `seed: Brookfield demo statement ready (${demoStatement.credits} payments, ${demoStatement.matched} matched, ${demoStatement.toConfirm} to confirm)`
+        : `seed: Brookfield demo statement skipped (${demoStatement.status})`,
     );
     const riverside = await seedRiverside(prisma, keys);
     console.log(

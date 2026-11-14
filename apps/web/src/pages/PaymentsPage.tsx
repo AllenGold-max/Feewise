@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { formatLongDate } from '@feewise/shared';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { Card, ErrorMessage, Loading, Money, PageTitle } from '../components/ui';
+import { ManualPaymentForm } from '../components/ManualPaymentForm';
 import {
   useAbilities,
   useMatchRuns,
@@ -18,6 +20,8 @@ const TABS: Array<{ status: TransferFilters['status']; label: string }> = [
 
 export function PaymentsPage() {
   const { slug = '' } = useParams();
+  const [manualFormOpen, setManualFormOpen] = useState(false);
+  const [manualPaymentSaved, setManualPaymentSaved] = useState(false);
   const [params, setParams] = useSearchParams();
   const importId = params.get('importId') ?? '';
   const status = (TABS.find((t) => t.status === params.get('status'))?.status ??
@@ -47,6 +51,39 @@ export function PaymentsPage() {
           importId ? 'From one statement.' : 'Every payment into the school account, newest first.'
         }
       />
+
+      {can.recordManualPayments ? (
+        <div className="mb-4">
+          <button
+            type="button"
+            onClick={() => {
+              setManualFormOpen((open) => !open);
+              setManualPaymentSaved(false);
+            }}
+            className="min-h-11 rounded-xl border border-fw-line bg-fw-surface px-5 font-semibold text-fw-green-700 hover:bg-fw-cream"
+          >
+            {manualFormOpen ? 'Close payment form' : 'Record a cash, POS or other payment'}
+          </button>
+        </div>
+      ) : null}
+      {manualPaymentSaved ? (
+        <p
+          className="mb-4 rounded-xl border border-fw-ok/30 bg-fw-ok-bg p-4 text-fw-ok"
+          role="status"
+        >
+          Payment recorded.
+        </p>
+      ) : null}
+      {manualFormOpen ? (
+        <ManualPaymentForm
+          slug={slug}
+          onCancel={() => setManualFormOpen(false)}
+          onSaved={() => {
+            setManualFormOpen(false);
+            setManualPaymentSaved(true);
+          }}
+        />
+      ) : null}
 
       {data && data.counts.notChecked > 0 ? (
         <Card className="mb-4 border-fw-amber/40 bg-fw-amber-bg">
