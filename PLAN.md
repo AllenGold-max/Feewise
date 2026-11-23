@@ -70,6 +70,7 @@ This file is the source of truth for scope, design and phase status. Update it w
 | 2026-10-26 | A statement uploaded after the next term has started belongs to the new term, even for payments dated in the old one | The old term's balances were carried forward, so a late payment correctly reduces the carried arrears |
 | 2026-10-26 | **V2 planned** (§13): expenses and income against expenses is the major upgrade; then dedicated account numbers, payment links, automatic reminders, receipts, email, bank feeds, payment plans, school groups and a parent portal | Agreed with the product owner after Phase 8 |
 | 2026-11-14 | The Brookfield demo seed adds the September statement only when its open term has no statement imports or payments; bursars and proprietors can record cash, POS or other payments directly against students | A useful first login should have realistic data, while an idempotent seed must never mix fixture data into school activity |
+| 2026-11-23 | V2 starts with a clearer proprietor financial overview, followed by expenses, income and account reconciliation | Owners need to see expected fees, confirmed receipts, payments awaiting review and balances separately, then reconcile money in and out without treating expected fees as cash |
 
 ## 2. Assumptions to check (not blocking; defaults shown)
 
@@ -428,22 +429,45 @@ PDF statement parser (plugs into §5) · phone OTP login · direct bank feeds (M
 
 ## 13. V2 (planned, not started)
 
-V2 turns Feewise from fee reconciliation into the school's financial picture. **Expenses is the major upgrade**; the rest follow in roughly this order. Each becomes its own phase, planned in detail before it starts.
+V2 expands Feewise from fee reconciliation into a school's financial picture. Work is split into two
+initial features so the proprietor's overview is clear before expenses and account reconciliation
+are added. Each feature will be planned in detail before implementation.
 
-1. **Expenses, and income against expenses** (the major upgrade)
-   - Money out from the same bank statements (today debits are dropped): Feewise suggests a category from the narration (salaries, suppliers, utilities, rent, maintenance, transport, …) and the bursar confirms it; it learns, like remembered payers.
-   - Cash expenses entered by hand.
-   - Income against expenses per month and per term: fees collected, other income (uniforms, books: what's marked "not school fees" today), money out by category, what's left. Later: budget against actual, and a cash-flow outlook.
-   - Several bank accounts per school, with transfers between them not counted as spending.
-   - Export for the school's accountant (Excel; QuickBooks/Sage/Zoho formats). Feewise is the financial picture, not bookkeeping or tax.
-   - **Privacy first**: debits bring in staff salaries (sensitive personal data under NDPA). Expenses are visible to the proprietor (or a new "accountant" role) only, the privacy notice and DPA template are updated, and logs stay free of names and amounts as today.
-2. **A dedicated account number per student or family** (Paystack/Flutterwave virtual accounts), so every payment is matched for certain.
-3. **Online payment links in reminders** (card or transfer from WhatsApp).
-4. **Automatic reminders** by WhatsApp Business or SMS, on a schedule the school sets.
-5. **Receipts to parents** when their payment is matched.
-6. **Email**: invites, password resets, operator access requests, and a weekly summary to the proprietor.
-7. **Direct bank feeds** (Mono, Okra) instead of uploading statements.
-8. **Payment plans**: agreed instalments with due dates; "behind schedule" rather than only "owes".
-9. **Groups of schools**: one view for an owner with several branches.
-10. **A parent portal**: balance, payment history, and uploading a receipt for a transfer Feewise didn't recognise.
+1. **Proprietor financial overview and home dashboard**
+   - Make the term's fee position immediately clear: fees expected, fees received and applied,
+     payments awaiting confirmation or matching, and the remaining amount owed.
+   - Show student credit separately. Do not count expected fees as money received, or count
+     unconfirmed payments as collected.
+   - Keep the current term and collection figures distinct from whole-school cash and expenses.
+     Link to the dedicated reconciliation view for that broader picture.
+2. **Expenses, other income and account reconciliation**
+   - Reconcile money coming in and going out by school bank account and over a month or term.
+     Show statement entries, recorded payments and expenses, items still unmatched, and any
+     difference that needs attention.
+   - Money out from the same bank statements (today debits are dropped): Feewise suggests a
+     category from the narration (salaries, suppliers, utilities, rent, maintenance, transport, …)
+     and a person confirms it; it learns, like remembered payers.
+   - Cash expenses entered by hand. Record other income such as uniforms and books, which can
+     currently be marked "not school fees".
+   - Show fees and other income separately from expenses, with totals by month and term and what
+     remains after recorded spending. Later: budget against actual and a cash-flow outlook.
+   - Support several bank accounts per school; transfers between a school's own accounts must not
+     be counted as income or spending.
+   - Export for the school's accountant (Excel; QuickBooks/Sage/Zoho formats). Feewise is the
+     financial picture, not bookkeeping or tax.
+   - **Privacy first**: debits bring in staff salaries (sensitive personal data under NDPA).
+     Expenses are visible to the proprietor (or a new "accountant" role) only, the privacy notice
+     and DPA template are updated, and logs stay free of names and amounts as today.
+3. **A dedicated account number per student or family** (Paystack/Flutterwave virtual accounts),
+   so every payment is matched for certain.
+4. **Online payment links in reminders** (card or transfer from WhatsApp).
+5. **Automatic reminders** by WhatsApp Business or SMS, on a schedule the school sets.
+6. **Receipts to parents** when their payment is matched.
+7. **Email**: invites, password resets, operator access requests, and a weekly summary to the
+   proprietor.
+8. **Direct bank feeds** (Mono, Okra) instead of uploading statements.
+9. **Payment plans**: agreed instalments with due dates; "behind schedule" rather than only "owes".
+10. **Groups of schools**: one view for an owner with several branches.
+11. **A parent portal**: balance, payment history, and uploading a receipt for a transfer Feewise
+    didn't recognise.
 
